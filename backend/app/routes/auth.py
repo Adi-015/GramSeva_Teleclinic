@@ -1,8 +1,8 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException
 from datetime import datetime
-from bson import ObjectId
-from app.models.user import UserRegister, UserLogin, UserOut
+from app.models.user import UserRegister, UserLogin
 from app.utils.auth import hash_password, verify_password, create_token
+from app.utils.serializer import fmt
 from app.database import get_db
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -21,14 +21,6 @@ async def register(data: UserRegister):
 
     result = await db.users.insert_one(doc)
     return {"message": "Registered successfully", "id": str(result.inserted_id)}
-
-
-@router.delete("/clear-dev")
-async def clear_dev_users():
-    """Dev only — clears all users so you can re-register cleanly."""
-    db = get_db()
-    result = await db.users.delete_many({})
-    return {"deleted": result.deleted_count}
 
 
 @router.post("/login")
@@ -60,3 +52,10 @@ async def login(data: UserLogin):
             "block": user.get("block"),
         }
     }
+
+
+@router.delete("/clear-dev")
+async def clear_dev_users():
+    db = get_db()
+    result = await db.users.delete_many({})
+    return {"deleted": result.deleted_count}

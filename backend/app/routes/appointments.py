@@ -1,16 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 from bson import ObjectId
 from datetime import datetime
-from app.models.appointment import AppointmentCreate, AppointmentOut
+from app.models.appointment import AppointmentCreate
 from app.utils.auth import get_current_user, require_role
+from app.utils.serializer import fmt
 from app.database import get_db
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
-
-
-def _fmt(doc) -> dict:
-    doc["id"] = str(doc.pop("_id"))
-    return doc
 
 
 @router.post("/", status_code=201)
@@ -20,7 +16,6 @@ async def book_appointment(
 ):
     db = get_db()
 
-    # Check slot availability
     conflict = await db.appointments.find_one({
         "doctor_id": data.doctor_id,
         "slot_date": data.slot_date,
@@ -30,7 +25,6 @@ async def book_appointment(
     if conflict:
         raise HTTPException(400, "This slot is already booked")
 
-    # Fetch doctor info
     doctor = await db.users.find_one({"_id": ObjectId(data.doctor_id)})
     if not doctor:
         raise HTTPException(404, "Doctor not found")
@@ -51,43 +45,34 @@ async def book_appointment(
         "created_at": datetime.utcnow(),
     }
     result = await db.appointments.insert_one(doc)
-    doc["id"] = str(result.inserted_id)
-    return {"message": "Appointment booked", "appointment": doc}
+    doc["_id"] = result.inserted_id
+    return {"message": "Appointment booked", "appointment": fmt(doc)}
 
 
 @router.get("/my")
 async def my_appointments(user=Depends(get_current_user)):
     db = get_db()
     role = user["role"]
-
-    if role == "patient":
-        query = {"patient_id": user["sub"]}
-    elif role == "doctor":
+    if role == "doctor":
         query = {"doctor_id": user["sub"]}
     else:
         query = {"patient_id": user["sub"]}
-
     appts = await db.appointments.find(query).sort("slot_date", 1).to_list(50)
-    return [_fmt(a) for a in appts]
+    return [fmt(a) for a in appts]
 
 
 @router.get("/doctor/queue")
 async def doctor_queue(user=Depends(require_role("doctor"))):
-    """Today's appointment queue for the logged-in doctor."""
     db = get_db()
     today = datetime.utcnow().strftime("%Y-%m-%d")
     appts = await db.appointments.find(
         {"doctor_id": user["sub"], "slot_date": today}
     ).sort("slot_time", 1).to_list(50)
-    return [_fmt(a) for a in appts]
+    return [fmt(a) for a in appts]
 
 
 @router.patch("/{appt_id}/status")
-async def update_status(
-    appt_id: str,
-    status: str,
-    user=Depends(require_role("doctor"))
-):
+async def update_status(appt_id: str, status: str, user=Depends(require_role("doctor"))):
     db = get_db()
     await db.appointments.update_one(
         {"_id": ObjectId(appt_id)},
@@ -97,10 +82,7 @@ async def update_status(
 
 
 @router.delete("/{appt_id}")
-async def cancel_appointment(
-    appt_id: str,
-    user=Depends(require_role("patient"))
-):
+async def cancel_appointment(appt_id: str, user=Depends(require_role("patient"))):
     db = get_db()
     await db.appointments.update_one(
         {"_id": ObjectId(appt_id), "patient_id": user["sub"]},
